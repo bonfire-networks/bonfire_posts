@@ -649,64 +649,25 @@ defmodule Bonfire.Posts do
       # the interaction policy + canonical URLs below need the actor type & locality
       |> repo().maybe_preload([:shared_user, character: [:peered]], prune: true)
 
-    is_public = Bonfire.Boundaries.object_public?(post)
-
-    %{mentions: mentions} =
-      recipients =
-      Bonfire.Federate.ActivityPub.AdapterUtils.determine_recipients(
-        subject,
-        post,
-        is_public,
-        cc: opts[:cc],
-        verb: verb
-      )
-
-    interaction_policy =
-      Bonfire.Federate.ActivityPub.AdapterUtils.ap_prepare_outgoing_interaction_policy(
-        subject,
-        post,
-        mentioned_characters: recipients[:mentioned_characters]
-      )
-
-    with {:ok, actor} <-
-           ActivityPub.Actor.get_cached(pointer: subject),
-         # TODO: add a followers-only preset?
-         {context, reply_to} <- Threads.ap_prepare_context_and_reply_to(post),
-         object <-
-           PostContents.ap_prepare_object_note(
+    with {:ok, params} <-
+           Bonfire.Federate.ActivityPub.AdapterUtils.ap_build_outgoing_object(
              subject,
              verb,
              post,
-             actor,
-             mentions,
-             context,
-             reply_to
-           )
-           |> then(
-             &maybe_apply(
-               Bonfire.Files,
-               :ap_merge_media,
-               [&1, e(post, :media, nil), [audience: recipients[:audience]]],
-               fallback_return: &1
-             )
+             fn object, %{context: context} ->
+               ap_id = object["id"] || federated_ap_id(verb, post)
+
+               {apply_ap_object_transform(object, ap_id, opts)
+                |> Map.merge(%{"id" => ap_id}),
+                %{
+                  context: context,
+                  published:
+                    DatesTimes.date_from_pointer(id)
+                    |> DateTime.to_iso8601()
+                }}
+             end,
+             recipients_opts: [cc: opts[:cc], verb: verb]
            ),
-         ap_id = object["id"] || federated_ap_id(verb, post),
-         params <-
-           %{
-             pointer: id,
-             local: true,
-             actor: actor,
-             context: context,
-             published:
-               DatesTimes.date_from_pointer(id)
-               |> DateTime.to_iso8601(),
-             object:
-               apply_ap_object_transform(object, ap_id, opts)
-               |> Map.merge(%{"id" => ap_id})
-               |> Map.merge(interaction_policy)
-           }
-           # to/cc/bcc/audience, on the activity and the object, in one place
-           |> Bonfire.Federate.ActivityPub.AdapterUtils.put_addressing(recipients),
          {:ok, activity} <-
            ap_create_or_update(
              verb,
