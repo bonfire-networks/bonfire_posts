@@ -1105,7 +1105,7 @@ defmodule Bonfire.Posts do
     with {:ok, post} <-
            (Map.has_key?(attrs, :sensitive) && Objects.set_sensitivity(post, attrs[:sensitive])) ||
              {:ok, post},
-         {:ok, post} <- Bonfire.Tag.maybe_update_tags(creator, post, attrs) || {:ok, post},
+         {:ok, post} <- Bonfire.Tag.maybe_update_tags(creator, post, attrs),
          post = repo().preload(post, :files),
          {:ok, post} <-
            (files && files.maybe_update_media_assoc(creator, post, update_changeset(post), attrs)) ||
