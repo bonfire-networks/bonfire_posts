@@ -70,7 +70,8 @@ defmodule Bonfire.Posts.API.MastoAdapter do
   # a poll comes back from the `createPoll` mutation as a map, so its question is read back for the activity
   defp published_status(poll, current_user) do
     with id when is_binary(id) <- id(poll),
-         {:ok, question} <- Bonfire.Poll.Questions.read(id, current_user: current_user),
+         questions when not is_nil(questions) <- maybe_module(Bonfire.Poll.Questions),
+         {:ok, question} <- questions.read(id, current_user: current_user),
          true <- is_struct(question) do
       published_status(question, current_user)
     else
@@ -182,8 +183,8 @@ defmodule Bonfire.Posts.API.MastoAdapter do
   end
 
   defp publish_status(%{"poll" => %{} = poll}, opts) do
-    if Extend.module_enabled?(Bonfire.Poll.API.GraphQLMasto.Adapter, opts) do
-      Bonfire.Poll.API.GraphQLMasto.Adapter.create_poll(
+    if poll_adapter = maybe_module(Bonfire.Poll.API.GraphQLMasto.Adapter, opts) do
+      poll_adapter.create_poll(
         poll,
         boundary_list_as_to_boundaries(opts)
       )
@@ -259,7 +260,8 @@ defmodule Bonfire.Posts.API.MastoAdapter do
   defp fetch_owned_media(media_id, current_user) when is_binary(media_id) and media_id != "" do
     current_user_id = id(current_user)
 
-    with {:ok, media} <- Bonfire.Files.Media.one(id: media_id),
+    with media_module when not is_nil(media_module) <- maybe_module(Bonfire.Files.Media),
+         {:ok, media} <- media_module.one(id: media_id),
          true <- media.creator_id == current_user_id do
       {:ok, media}
     else

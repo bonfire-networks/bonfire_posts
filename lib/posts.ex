@@ -16,9 +16,7 @@ defmodule Bonfire.Posts do
   # alias Bonfire.Social.FeedActivities
   # alias Bonfire.Social.Feeds
   alias Bonfire.Social.Objects
-  alias Bonfire.Social
   alias Bonfire.Social.PostContents
-  alias Bonfire.Social.Tags
   alias Bonfire.Social.Threads
 
   # alias Ecto.Changeset
@@ -256,13 +254,17 @@ defmodule Bonfire.Posts do
   """
 
   @doc "Runs `action` as the `current_user` in `opts` through `Bonfire.Federate.ActivityPub.Nomad`: `:publish` as `publish/1` does, for a local `current_user`; through the `create_post` mutation, for a local user asking for GraphQL (`nomad_transport: :graphql`), or a user from elsewhere with a token for their Bonfire's GraphQL API (`bonfire_graphql_token`), giving back the post's `id` and its activity's `canonical_uri`; as a status, for a user from elsewhere with a token for their server's Mastodon API (`mastodon_api_token`); for anyone else, it refuses (`{:error, {:not_supported, :publish, transport}}`)."
-  def nomad(:publish = action, opts),
-    do:
-      Bonfire.Federate.ActivityPub.Nomad.run(action, [opts],
+  def nomad(:publish = action, opts) do
+    if nomad = maybe_module(Bonfire.Federate.ActivityPub.Nomad) do
+      nomad.run(action, [opts],
         local: &publish/1,
         graphql: {@create_post_document, &graphql_create_post_variables/1},
         mastodon_api: action
       )
+    else
+      {:error, :not_found}
+    end
+  end
 
   defp graphql_create_post_variables(opts) do
     opts = to_options(opts)
@@ -570,8 +572,13 @@ defmodule Bonfire.Posts do
   `Bonfire.Federate.ActivityPub.Peered.filter_by_origin/2` for the local/remote semantics.
   """
   def query_by_origin(origin \\ nil, opts \\ []) do
-    query_base(opts)
-    |> Bonfire.Federate.ActivityPub.Peered.filter_by_origin(origin)
+    query = query_base(opts)
+
+    if peered = maybe_module(Bonfire.Federate.ActivityPub.Peered) do
+      peered.filter_by_origin(query, origin)
+    else
+      query
+    end
   end
 
   @doc """
@@ -649,8 +656,10 @@ defmodule Bonfire.Posts do
       # the interaction policy + canonical URLs below need the actor type & locality
       |> repo().maybe_preload([:shared_user, character: [:peered]], prune: true)
 
-    with {:ok, params} <-
-           Bonfire.Federate.ActivityPub.AdapterUtils.ap_build_outgoing_object(
+    with adapter_utils when is_atom(adapter_utils) <-
+           maybe_module(Bonfire.Federate.ActivityPub.AdapterUtils) || {:error, :not_found},
+         {:ok, params} <-
+           adapter_utils.ap_build_outgoing_object(
              subject,
              verb,
              post,
@@ -678,8 +687,11 @@ defmodule Bonfire.Posts do
   end
 
   # an edit refers to the post by the id its Create went out with, as likes and replies do: `URIs.canonical_url/1` would give an imported post's original URL instead, which the fediverse doesn't know it by
-  defp federated_ap_id(verb, post) when verb in [:edit, :update],
-    do: Bonfire.Federate.ActivityPub.AdapterUtils.federated_object_id(post)
+  defp federated_ap_id(verb, post) when verb in [:edit, :update] do
+    if adapter_utils = maybe_module(Bonfire.Federate.ActivityPub.AdapterUtils),
+      do: adapter_utils.federated_object_id(post),
+      else: URIs.canonical_url(post)
+  end
 
   defp federated_ap_id(_verb, post), do: URIs.canonical_url(post)
 
@@ -795,22 +807,32 @@ defmodule Bonfire.Posts do
     reply_to_id = e(reply_to_ap_object, :pointer_id, nil)
 
     is_public? =
-      Bonfire.Federate.ActivityPub.AdapterUtils.is_public?(ap_activity, ap_object)
+      maybe_apply(
+        Bonfire.Federate.ActivityPub.AdapterUtils,
+        :is_public?,
+        [ap_activity, ap_object],
+        fallback_return: false,
+        no_argument_rescue: true
+      )
       |> debug("is_public?")
 
     direct_recipients =
-      Bonfire.Federate.ActivityPub.AdapterUtils.all_known_recipient_characters(
-        activity_data,
-        post_data
+      maybe_apply(
+        Bonfire.Federate.ActivityPub.AdapterUtils,
+        :all_known_recipient_characters,
+        [activity_data, post_data],
+        fallback_return: [],
+        no_argument_rescue: true
       )
       |> debug("direct_recipients")
 
     {boundary, to_circles} =
-      Bonfire.Federate.ActivityPub.AdapterUtils.recipients_boundary_circles(
-        direct_recipients,
-        ap_activity,
-        is_public?,
-        post_data["interactionPolicy"]
+      maybe_apply(
+        Bonfire.Federate.ActivityPub.AdapterUtils,
+        :recipients_boundary_circles,
+        [direct_recipients, ap_activity, is_public?, post_data["interactionPolicy"]],
+        fallback_return: {"custom", []},
+        no_argument_rescue: true
       )
       |> debug("boundary & to_circles")
 
@@ -832,10 +854,12 @@ defmodule Bonfire.Posts do
         to_circles: to_circles,
         reply_to_id: thread_under_id,
         uploaded_media:
-          Bonfire.Files.ap_receive_attachments(
-            creator,
-            attrs[:primary_image],
-            attrs[:attachments] |> debug("ap_attachments")
+          maybe_apply(
+            Bonfire.Files,
+            :ap_receive_attachments,
+            [creator, attrs[:primary_image], attrs[:attachments] |> debug("ap_attachments")],
+            fallback_return: nil,
+            no_argument_rescue: true
           )
           |> debug("ap_receive_attachments done")
       })
@@ -848,7 +872,13 @@ defmodule Bonfire.Posts do
     # not a message either when addressed to its author's followers: that is a followers-only post (which may also mention people), not a direct message, and its `to_circles` include the author's followers circle
     # a message is sent to someone: the characters it's addressed to, not `to_circles`, which also holds the grants of its interaction policy (eg. Mastodon's `canQuote` for its author only, on every non-public post), so a post addressed to nobody we know would be taken for a message with no one to send it to
     if !is_public? and not Enum.empty?(direct_recipients || []) and
-         not Bonfire.Federate.ActivityPub.AdapterUtils.addressed_to_author_followers?(ap_activity) and
+         not maybe_apply(
+           Bonfire.Federate.ActivityPub.AdapterUtils,
+           :addressed_to_author_followers?,
+           [ap_activity],
+           fallback_return: false,
+           no_argument_rescue: true
+         ) and
          not maybe_apply(
            Bonfire.Federate.ActivityPub.AdapterUtils,
            :service_character_among?,
@@ -883,7 +913,13 @@ defmodule Bonfire.Posts do
           # TODO: more support for it, eg. offering it in our composer, and the open questions on the `unlisted` boundary preset
           skip_global_feeds:
             is_public? and
-              Bonfire.Federate.ActivityPub.AdapterUtils.public_in_cc_only?(ap_activity, ap_object),
+              maybe_apply(
+                Bonfire.Federate.ActivityPub.AdapterUtils,
+                :public_in_cc_only?,
+                [ap_activity, ap_object],
+                fallback_return: false,
+                no_argument_rescue: true
+              ),
           post_id: id,
           schema: opts[:schema]
         )
@@ -904,17 +940,18 @@ defmodule Bonfire.Posts do
   defp get_pointer_to_update(ap_object) do
     post_data = e(ap_object, :data, %{})
 
+    adapter_utils = maybe_module(Bonfire.Federate.ActivityPub.AdapterUtils)
+
     with {:ok, %{pointer_id: pointer_id} = original_object} <-
            ActivityPub.Object.get_cached(ap_id: post_data),
          original_pointer = e(original_object, :pointer, nil),
          pointer_id =
            pointer_id || Enums.id(original_pointer) ||
-             Bonfire.Federate.ActivityPub.AdapterUtils.pointer_id_from_ap_object(ap_object) do
+             (adapter_utils && adapter_utils.pointer_id_from_ap_object(ap_object)) do
       {:ok, original_pointer, pointer_id}
     else
       {:error, :not_found} ->
-        if pointer_id =
-             Bonfire.Federate.ActivityPub.AdapterUtils.pointer_id_from_ap_object(ap_object) do
+        if pointer_id = adapter_utils && adapter_utils.pointer_id_from_ap_object(ap_object) do
           {:ok, nil, pointer_id}
         else
           error(ap_object, "Could not find the object being updated.")
@@ -1062,6 +1099,8 @@ defmodule Bonfire.Posts do
       |> repo().maybe_preload([:sensitive, :tags, :media])
       |> debug("post with old assocs preloaded")
 
+    files = maybe_module(Bonfire.Files)
+
     # only when the attrs say something about it, as `set_sensitivity/2` reads a missing value as "not sensitive"
     with {:ok, post} <-
            (Map.has_key?(attrs, :sensitive) && Objects.set_sensitivity(post, attrs[:sensitive])) ||
@@ -1069,7 +1108,7 @@ defmodule Bonfire.Posts do
          {:ok, post} <- Bonfire.Tag.maybe_update_tags(creator, post, attrs) || {:ok, post},
          post = repo().preload(post, :files),
          {:ok, post} <-
-           Bonfire.Files.maybe_update_media_assoc(creator, post, update_changeset(post), attrs) ||
+           (files && files.maybe_update_media_assoc(creator, post, update_changeset(post), attrs)) ||
              {:ok, post} do
       {:ok,
        post

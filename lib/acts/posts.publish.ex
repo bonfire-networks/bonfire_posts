@@ -19,7 +19,6 @@ defmodule Bonfire.Posts.Acts.Posts.Publish do
   alias Bonfire.Epics.Epic
 
   alias Bonfire.Posts
-  alias Ecto.Changeset
   use Arrows
   import Untangle
   import Bonfire.Epics

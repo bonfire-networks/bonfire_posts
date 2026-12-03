@@ -56,7 +56,8 @@ defmodule Bonfire.Posts.Fake do
   end
 
   def fake_remote_user!() do
-    {:ok, user} = Bonfire.Federate.ActivityPub.Simulate.fake_remote_user()
+    simulate = Bonfire.Common.Extend.maybe_module(Bonfire.Federate.ActivityPub.Simulate)
+    {:ok, user} = simulate.fake_remote_user()
     user
   end
 end

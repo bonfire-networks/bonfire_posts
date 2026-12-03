@@ -8,7 +8,6 @@ defmodule Bonfire.Posts.Reindex do
   """
   @behaviour EctoSparkles.DataMigration
   @behaviour Bonfire.Common.ReindexModule
-  import Ecto.Query
   alias EctoSparkles.DataMigration
 
   @impl Bonfire.Common.ReindexModule
