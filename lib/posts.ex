@@ -97,7 +97,7 @@ defmodule Bonfire.Posts do
           Keyword.put(
             opts,
             :current_user,
-            repo().maybe_preload(creator, [:settings, character: [:peered]])
+            repo().maybe_preload(creator, character: [:peered])
           )
 
         _ ->
@@ -117,6 +117,8 @@ defmodule Bonfire.Posts do
   `attrs` has `name`, `summary`, `html_body` (as is: sanitise anything from a source you don't trust first), `published_at`, `canonical_url` and `uploaded_media`. `opts` go to `publish/1`, eg. `boundary:`, `to_circles:`, `context_id:`, `mentions:`.
   """
   def publish_imported(author, %{} = attrs, opts \\ []) do
+    # settings: `imported_schema/1` reads the author's settings via `module_enabled?`
+    author = repo().maybe_preload(author, :settings)
     published = attrs[:published_at]
     post_id = (published && Bonfire.Common.DatesTimes.generate_ulid_if_past(published)) || nil
 
@@ -343,6 +345,9 @@ defmodule Bonfire.Posts do
       {:ok, %Post{}}
   """
   def run_epic(type, options \\ [], on \\ :post) do
+    # settings: acts read the user's settings (eg. to check which modules are enabled for them)
+    options = repo().maybe_preload_in_opts(options, :current_user, :settings)
+
     Bonfire.Epics.run_epic(__MODULE__, type, Keyword.put(options, :on, on))
   end
 
@@ -648,16 +653,9 @@ defmodule Bonfire.Posts do
       |> Activities.object_preload_create_activity()
       |> debug("post to federate")
 
-    subject =
-      (subject ||
-         e(post, :created, :creator, nil) ||
-         e(post, :created, :creator_id, nil) || e(post, :activity, :subject, nil) ||
-         e(post, :activity, :subject_id, nil))
-      # the interaction policy + canonical URLs below need the actor type & locality
-      |> repo().maybe_preload([:shared_user, character: [:peered]], prune: true)
-
     with adapter_utils when is_atom(adapter_utils) <-
            maybe_module(Bonfire.Federate.ActivityPub.AdapterUtils) || {:error, :not_found},
+         subject = adapter_utils.ap_outgoing_subject(subject, post),
          {:ok, params} <-
            adapter_utils.ap_build_outgoing_object(
              subject,
