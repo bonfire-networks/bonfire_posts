@@ -891,7 +891,9 @@ defmodule Bonfire.Posts do
             |> debug("replying_to_type") ==
               Bonfire.Data.Social.Message) do
       debug("treat as Message if private with @ mentions that isn't a reply to a non-DM")
+
       maybe_apply(Bonfire.Messages, :send, [creator, attrs])
+      |> maybe_cache_remote_media(attrs[:uploaded_media])
     else
       info(is_public?, "treat as Post - public?")
 
@@ -925,6 +927,14 @@ defmodule Bonfire.Posts do
       )
     end
   end
+
+  # once the message is stored, its attachments (links to their origin so far) get a job each that stores their files here, so that the recipients are not served from the origin. The message is returned as it was
+  defp maybe_cache_remote_media({:ok, _message} = result, uploaded_media) do
+    maybe_apply(Bonfire.Files.RemoteMedia, :queue, [uploaded_media], fallback_return: nil)
+    result
+  end
+
+  defp maybe_cache_remote_media(result, _uploaded_media), do: result
 
   # A post that says nothing about being sensitive (Lemmy and PieFed comments never do), arriving in a group or topic marked sensitive, is stored sensitive, as those peers mark every post in a NSFW community. One that says `sensitive: false` keeps it (Mastodon and Bonfire send it on every post), so an author's choice holds
   defp maybe_sensitive_from_group(attrs, %{"sensitive" => _}, _publish_in), do: attrs

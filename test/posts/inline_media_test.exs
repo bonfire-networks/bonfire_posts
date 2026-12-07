@@ -18,7 +18,15 @@ defmodule Bonfire.Posts.InlineMediaTest do
 
     me = Fake.fake_user!()
     inline = Bonfire.Social.Fake.upload_media(:images, me, "inline")
-    other = Bonfire.Social.Fake.upload_media(:images, me, "other")
+
+    # different bytes from `inline`: identical bytes reuse the first upload's stored file and URL
+    {:ok, other} =
+      Bonfire.Files.upload(
+        Bonfire.Files.ImageUploader,
+        me,
+        Bonfire.Files.Simulation.image_file(),
+        %{metadata: %{label: "other"}}
+      )
 
     {:ok, me: me, inline: inline, other: other}
   end
