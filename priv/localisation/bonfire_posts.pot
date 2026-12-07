@@ -1,0 +1,36 @@
+#: extensions/bonfire_posts/lib/posts.ex:1
+#, elixir-autogen, elixir-format
+msgid "Delete this post"
+msgstr ""
+
+#: lib/integration.ex:11
+#: lib/integration.ex:11
+#, elixir-autogen, elixir-format
+msgid "Functionality for writing and reading posts."
+msgstr ""
+
+#: lib/integration.ex:8
+#, elixir-autogen, elixir-format
+msgid "Posts"
+msgstr ""
+
+#: extensions/bonfire_posts/lib/posts.ex:1
+#, elixir-autogen, elixir-format
+msgid "post"
+msgstr ""
+
+#: lib/components/object_with_thread/object_thread_live.ex:99
+#: lib/live_handlers/objects_live_handler.ex:520
+#, elixir-autogen, elixir-format
+msgctxt "object"
+msgid "post"
+msgstr ""
+
+#: lib/components/smart_input/inline_reply_fallback_live.sface:26
+#: lib/components/smart_input/input_controls_live.ex:137
+#: lib/components/smart_input/smart_input_inline_live.sface:54
+#: lib/components/widgets/group/widget_group_live.ex:71
+#, elixir-autogen, elixir-format
+msgctxt "verb: action"
+msgid "Post"
+msgstr ""
