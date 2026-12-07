@@ -839,7 +839,9 @@ defmodule Bonfire.Posts do
         creator,
         activity_data,
         post_data,
-        direct_recipients
+        direct_recipients,
+        # already loaded to thread this reply, so comparing titles costs no query
+        e(reply_to_ap_object, :data, "name", nil)
       )
       |> maybe_sensitive_from_group(post_data, opts[:publish_in])
 
