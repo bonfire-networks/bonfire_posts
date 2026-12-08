@@ -166,7 +166,8 @@ defmodule Bonfire.Posts.InlineMediaTest do
          %{inline: inline} do
       filled = %{
         inline
-        | metadata: Map.put(inline.metadata || %{}, "urls", ["https://remote.example/another.jpg"])
+        | metadata:
+            Map.put(inline.metadata || %{}, "urls", ["https://remote.example/another.jpg"])
       }
 
       split =
@@ -210,7 +211,11 @@ defmodule Bonfire.Posts.InlineMediaTest do
       filled = %{inline | metadata: Map.put(inline.metadata || %{}, "urls", [origin])}
       local = Bonfire.Common.Media.media_url(filled)
 
-      split = InlineMedia.split([filled], "![](#{origin})\n\n![](#{unknown})\n\nsee [a link](#{origin})")
+      split =
+        InlineMedia.split(
+          [filled],
+          "![](#{origin})\n\n![](#{unknown})\n\nsee [a link](#{origin})"
+        )
 
       assert {:url, local} in split.parts
       html = for {:html, h} <- split.parts, into: "", do: h
