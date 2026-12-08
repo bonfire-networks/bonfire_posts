@@ -147,6 +147,78 @@ defmodule Bonfire.Posts.InlineMediaTest do
       assert {:url, url} in split.parts
     end
 
+    # a remote DM's `<img src>` is the origin URL: once the row is filled its own URL is local, and the origin is only in `metadata["urls"]`
+    test "an HTML body with the image at its origin URL places the filled row that cached it",
+         %{inline: inline, other: other} do
+      origin = "https://remote.example/files/dm-image.jpg"
+      filled = %{inline | metadata: Map.put(inline.metadata || %{}, "urls", [origin])}
+      body = ~s(<p>test 2<img src="#{origin}" alt=""/></p>)
+
+      refute Bonfire.Files.inline_url(filled) == origin
+
+      split = InlineMedia.split([filled, other], body)
+
+      assert placed_ids(split) == [id(inline)]
+      assert Enum.map(split.unplaced, &id/1) == [id(other)]
+    end
+
+    test "control: a row whose urls don't include the image's source stays unplaced",
+         %{inline: inline} do
+      filled = %{
+        inline
+        | metadata: Map.put(inline.metadata || %{}, "urls", ["https://remote.example/another.jpg"])
+      }
+
+      split =
+        InlineMedia.split(
+          [filled],
+          ~s(<p>test 2<img src="https://remote.example/files/dm-image.jpg" alt=""/></p>)
+        )
+
+      assert placed_ids(split) == []
+      assert Enum.map(split.unplaced, &id/1) == [id(inline)]
+    end
+
+    # a markdown image names the origin just as an HTML `<img src>` does: it shows from the row once the row has its file
+    test "a markdown body with the image at its origin URL shows it from the row, in its paragraph or in a sentence",
+         %{inline: inline} do
+      origin = "https://remote.example/files/dm-md-image.jpg"
+      filled = %{inline | metadata: Map.put(inline.metadata || %{}, "urls", [origin])}
+      local = Bonfire.Common.Media.media_url(filled)
+
+      refute local == origin
+
+      alone = InlineMedia.split([filled], "Intro\n\n![a cat](#{origin})\n\nmore")
+
+      assert placed_ids(alone) == [id(inline)]
+      assert alone.unplaced == []
+      assert {:url, local} in alone.parts
+      refute inspect(alone.parts) =~ origin
+
+      in_sentence = InlineMedia.split([filled], "see ![a cat](#{origin} \"a title\") here")
+
+      assert placed_ids(in_sentence) == [id(inline)]
+      assert [{:html, html}] = in_sentence.parts
+      assert html =~ local
+      refute html =~ origin
+    end
+
+    test "control: a markdown image whose URL is in no row stays as written, next to one that is",
+         %{inline: inline} do
+      origin = "https://remote.example/files/dm-md-image.jpg"
+      unknown = "https://remote.example/files/in-no-row.jpg"
+      filled = %{inline | metadata: Map.put(inline.metadata || %{}, "urls", [origin])}
+      local = Bonfire.Common.Media.media_url(filled)
+
+      split = InlineMedia.split([filled], "![](#{origin})\n\n![](#{unknown})\n\nsee [a link](#{origin})")
+
+      assert {:url, local} in split.parts
+      html = for {:html, h} <- split.parts, into: "", do: h
+      assert html =~ unknown
+      # a link is not an image: it keeps its own target
+      assert html =~ ~s(href="#{origin}")
+    end
+
     test "control: a body without any of the URLs places nothing and isn't cut",
          %{inline: inline, other: other} do
       split = InlineMedia.split([inline, other], "no media in the text")

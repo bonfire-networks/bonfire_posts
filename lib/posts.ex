@@ -895,7 +895,7 @@ defmodule Bonfire.Posts do
       debug("treat as Message if private with @ mentions that isn't a reply to a non-DM")
 
       maybe_apply(Bonfire.Messages, :send, [creator, attrs])
-      |> maybe_cache_remote_media(attrs[:uploaded_media])
+      |> maybe_cache_remote_media(attrs[:uploaded_media], local_recipient_id(direct_recipients))
     else
       info(is_public?, "treat as Post - public?")
 
@@ -931,12 +931,29 @@ defmodule Bonfire.Posts do
   end
 
   # once the message is stored, its attachments (links to their origin so far) get a job each that stores their files here, so that the recipients are not served from the origin. The message is returned as it was
-  defp maybe_cache_remote_media({:ok, _message} = result, uploaded_media) do
-    maybe_apply(Bonfire.Files.RemoteMedia, :queue, [uploaded_media], fallback_return: nil)
+  # the jobs name one local recipient (the first by id, when several), so they show on that user's own status page
+  defp maybe_cache_remote_media({:ok, _message} = result, uploaded_media, user_id) do
+    maybe_apply(Bonfire.Files.RemoteMedia, :queue, [uploaded_media, [user_id: user_id]],
+      fallback_return: nil
+    )
+
     result
   end
 
-  defp maybe_cache_remote_media(result, _uploaded_media), do: result
+  defp maybe_cache_remote_media(result, _uploaded_media, _user_id), do: result
+
+  # the ids of the recipients that are local (by their ActivityPub id, so no query), the first in id order
+  defp local_recipient_id(direct_recipients) do
+    for {ap_id, character} <- direct_recipients || [],
+        maybe_apply(Bonfire.Federate.ActivityPub.AdapterUtils, :local_subject?, [ap_id],
+          fallback_return: false
+        ),
+        id = id(character),
+        is_binary(id) do
+      id
+    end
+    |> Enum.min(fn -> nil end)
+  end
 
   # A post that says nothing about being sensitive (Lemmy and PieFed comments never do), arriving in a group or topic marked sensitive, is stored sensitive, as those peers mark every post in a NSFW community. One that says `sensitive: false` keeps it (Mastodon and Bonfire send it on every post), so an author's choice holds
   defp maybe_sensitive_from_group(attrs, %{"sensitive" => _}, _publish_in), do: attrs
