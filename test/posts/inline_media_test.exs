@@ -234,7 +234,150 @@ defmodule Bonfire.Posts.InlineMediaTest do
     end
   end
 
+  # a body names a filled row by its origin URL (`metadata["urls"]`) as `split/3` does: the other functions that match a body with its media agree
+  describe "a body with the origin URL of a filled row" do
+    @origin "https://remote.example/files/dm-image.jpg"
+
+    defp filled(inline, urls \\ [@origin]),
+      do: %{inline | metadata: Map.put(inline.metadata || %{}, "urls", urls)}
+
+    test "placed/2 finds the row", %{inline: inline, other: other} do
+      filled = filled(inline)
+      refute Bonfire.Files.inline_url(filled) == @origin
+
+      assert [found] =
+               InlineMedia.placed(
+                 [filled, other],
+                 ~s(<p>test 2<img src="#{@origin}" alt=""/></p>)
+               )
+
+      assert id(found) == id(inline)
+
+      assert [found] = InlineMedia.placed([filled, other], "Intro\n\n![](#{@origin})\n\nmore")
+      assert id(found) == id(inline)
+    end
+
+    test "url_map/2 gives the row by the origin URL, and by its own", %{
+      inline: inline,
+      other: other
+    } do
+      filled = filled(inline)
+      map = InlineMedia.url_map([filled, other], ~s(<p>test 2<img src="#{@origin}" alt=""/></p>))
+
+      assert id(map[@origin]) == id(inline)
+      assert id(map[Bonfire.Files.inline_url(filled)]) == id(inline)
+      assert map |> Map.values() |> Enum.map(&id/1) |> Enum.uniq() == [id(inline)]
+    end
+
+    test "inline_ids/2 finds the row", %{inline: inline, other: other} do
+      filled = filled(inline)
+
+      assert InlineMedia.inline_ids("Intro\n\n![](#{@origin})\n\nmore", [filled, other]) ==
+               [id(inline)]
+
+      assert InlineMedia.inline_ids("see ![](#{@origin}) here", [filled, other]) ==
+               [id(inline)]
+    end
+
+    test "control: a row whose urls don't include the origin is not found", %{
+      inline: inline,
+      other: other
+    } do
+      filled = filled(inline, ["https://remote.example/another.jpg"])
+
+      assert InlineMedia.placed(
+               [filled, other],
+               ~s(<p>test 2<img src="#{@origin}" alt=""/></p>)
+             ) == []
+
+      assert InlineMedia.url_map([filled, other], ~s(<p><img src="#{@origin}"/></p>)) == %{}
+
+      assert InlineMedia.inline_ids("Intro\n\n![](#{@origin})\n\nmore", [filled, other]) == []
+    end
+  end
+
   # the composer writes `upload:<ref>` for a file not uploaded yet: at publish each becomes the stored media's URL
+  describe "a row that is to be cached here and has no file yet" do
+    alias Bonfire.Files.RemoteMedia
+
+    setup %{me: me} do
+      origin = "https://remote.example/files/pending-image.png"
+
+      {:ok, row} =
+        Bonfire.Files.save_url_as_media(
+          me,
+          origin,
+          %{media_type: "image/png", client_name: origin},
+          Bonfire.Files.ImageUploader
+        )
+
+      {:ok, origin: origin, row: row}
+    end
+
+    defp html_of(split), do: for({:html, h} <- split.parts, into: "", do: h)
+
+    test "an HTML body's image of it is a link to its origin, and the row is placed, so it shows once",
+         %{origin: origin, row: row} do
+      pending = RemoteMedia.mark_pending(row, :direct)
+      assert RemoteMedia.pending?(pending)
+
+      split = InlineMedia.split([pending], ~s(<p>see <img src="#{origin}" alt="a cat"/> here</p>))
+
+      assert placed_ids(split) == [id(row)]
+      assert split.unplaced == []
+      html = html_of(split)
+      assert html =~ ~s(href="#{origin}")
+      assert html =~ "a cat"
+      refute html =~ "<img"
+      refute html =~ ~s(src="#{origin}")
+    end
+
+    test "a markdown body's image of it is a link to its origin, a title kept", %{
+      origin: origin,
+      row: row
+    } do
+      pending = RemoteMedia.mark_pending(row, :direct)
+
+      split = InlineMedia.split([pending], "see ![a cat](#{origin} \"a title\") here")
+
+      assert placed_ids(split) == [id(row)]
+      html = html_of(split)
+      assert html =~ ~s(href="#{origin}")
+      refute html =~ "<img"
+    end
+
+    test "control: a row the knobs load from its origin keeps its image as written", %{
+      origin: origin,
+      row: row
+    } do
+      not_pending = RemoteMedia.mark_pending(row, :public)
+      refute RemoteMedia.pending?(not_pending)
+
+      split =
+        InlineMedia.split([not_pending], ~s(<p>see <img src="#{origin}" alt="a cat"/> here</p>))
+
+      assert html_of(split) =~ ~s(src="#{origin}")
+    end
+
+    test "control: an image in no row stays as written next to one that is", %{
+      origin: origin,
+      row: row
+    } do
+      pending = RemoteMedia.mark_pending(row, :direct)
+      unknown = "https://remote.example/files/in-no-row.png"
+
+      split =
+        InlineMedia.split(
+          [pending],
+          ~s(<p>a <img src="#{origin}" alt=""/> b <img src="#{unknown}" alt=""/> c</p>)
+        )
+
+      html = html_of(split)
+      assert html =~ ~s(src="#{unknown}")
+      refute html =~ ~s(src="#{origin}")
+    end
+  end
+
   describe "swap_upload_refs/2" do
     test "puts each stored media's URL in place of its upload ref", %{
       inline: inline,
