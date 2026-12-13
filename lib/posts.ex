@@ -898,7 +898,8 @@ defmodule Bonfire.Posts do
       |> maybe_cache_remote_media(
         :direct,
         attrs[:uploaded_media],
-        local_recipient_id(direct_recipients)
+        local_recipient_id(direct_recipients),
+        post_data["id"]
       )
     else
       info(is_public?, "treat as Post - public?")
@@ -934,26 +935,27 @@ defmodule Bonfire.Posts do
       |> maybe_cache_remote_media(
         if(is_public?, do: :public, else: :non_public),
         attrs[:uploaded_media],
-        local_recipient_id(direct_recipients)
+        local_recipient_id(direct_recipients),
+        post_data["id"]
       )
     end
   end
 
   # once the message is stored, its attachments (links to their origin so far) get a job each that stores their files here, so that the recipients are not served from the origin. The message is returned as it was
   # the jobs name one local recipient (the first by id, when several), so they show on that user's own status page
-  # `scope`: `:direct` for a message, else `:public` or `:non_public`; the presets say, per attachment, whether to store it here
-  defp maybe_cache_remote_media({:ok, _message} = result, scope, uploaded_media, user_id) do
+  # `scope`: `:direct` for a message, else `:public` or `:non_public`; the presets say, per attachment, whether to store it here, or have a media provider store it (which is told the post's `ap_id`)
+  defp maybe_cache_remote_media({:ok, _message} = result, scope, uploaded_media, user_id, ap_id) do
     maybe_apply(
       Bonfire.Files.RemoteMedia,
       :queue,
-      [uploaded_media, [scope: scope, user_id: user_id]],
+      [uploaded_media, [scope: scope, user_id: user_id, ap_id: ap_id]],
       fallback_return: nil
     )
 
     result
   end
 
-  defp maybe_cache_remote_media(result, _scope, _uploaded_media, _user_id), do: result
+  defp maybe_cache_remote_media(result, _scope, _uploaded_media, _user_id, _ap_id), do: result
 
   # the ids of the recipients that are local (by their ActivityPub id, so no query), the first in id order
   defp local_recipient_id(direct_recipients) do
