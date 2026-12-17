@@ -803,7 +803,9 @@ defmodule Bonfire.Posts do
     # `thread_under_id` is only for threading: whether this is a message still goes by `reply_to_id`, what we actually hold
     {reply_to_ap_object, thread_under_id} = Threads.ap_receive_reply_to(activity_data, post_data)
 
-    reply_to_id = e(reply_to_ap_object, :pointer_id, nil)
+    # the AP row of what it replies to may be pruned while we still hold it
+    held_parent = if !reply_to_ap_object, do: held_reply_to(activity_data, post_data)
+    reply_to_id = e(reply_to_ap_object, :pointer_id, nil) || e(held_parent, :id, nil)
 
     is_public? =
       maybe_apply(
@@ -842,7 +844,7 @@ defmodule Bonfire.Posts do
         post_data,
         direct_recipients,
         # already loaded to thread this reply, so comparing titles costs no query
-        e(reply_to_ap_object, :data, "name", nil)
+        e(reply_to_ap_object, :data, "name", nil) || e(held_parent, :post_content, :name, nil)
       )
       |> maybe_sensitive_from_group(post_data, opts[:publish_in])
 
@@ -888,8 +890,9 @@ defmodule Bonfire.Posts do
          ) and
          (!reply_to_id or
             Bonfire.Common.Types.object_type(
-              repo().maybe_preload(reply_to_ap_object, :pointer)
-              |> e(:pointer, nil)
+              held_parent ||
+                repo().maybe_preload(reply_to_ap_object, :pointer)
+                |> e(:pointer, nil)
             )
             |> debug("replying_to_type") ==
               Bonfire.Data.Social.Message) do
@@ -969,6 +972,31 @@ defmodule Bonfire.Posts do
       id
     end
     |> Enum.min(fn -> nil end)
+  end
+
+  # What an incoming object replies to, as we hold it, when the AP lib's row of it was pruned (`ActivityPub.Pruner`): found through the `Peered` canonical URI, with its `post_content` loaded when it is a post, for comparing titles. Limitations: nil for a parent we don't hold or only have a placeholder for, and for one with no `Peered` (a local post, whose AP row is never pruned).
+  defp held_reply_to(activity_data, post_data) do
+    with ap_id when is_binary(ap_id) <- Threads.reply_to_ap_id(activity_data, post_data),
+         nil <-
+           maybe_apply(Bonfire.Federate.ActivityPub.AdapterUtils, :placeholder_id, [ap_id],
+             fallback_return: nil
+           ),
+         id when is_binary(id) <-
+           maybe_apply(
+             Bonfire.Federate.ActivityPub.AdapterUtils,
+             :pointer_id_from_ap_object,
+             [ap_id],
+             fallback_return: nil
+           ),
+         {:ok, parent} <- Bonfire.Common.Needles.get(id, skip_boundary_check: true) do
+      if Bonfire.Common.Types.object_type(parent) == Bonfire.Data.Social.Post,
+        do: repo().maybe_preload(parent, :post_content),
+        else: parent
+    else
+      other ->
+        debug(other, "found no held parent")
+        nil
+    end
   end
 
   # A post that says nothing about being sensitive (Lemmy and PieFed comments never do), arriving in a group or topic marked sensitive, is stored sensitive, as those peers mark every post in a NSFW community. One that says `sensitive: false` keeps it (Mastodon and Bonfire send it on every post), so an author's choice holds
